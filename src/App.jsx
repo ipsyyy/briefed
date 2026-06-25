@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { newsletters } from "./data/newsletters";
+import { newsletters as demoNewsletters } from "./data/newsletters";
 
-// --- tiny inline icons (no dependency) ---
 const PlayIcon = ({ size = 22 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
     <path d="M8 5v14l11-7z" />
@@ -28,10 +27,21 @@ function Equalizer() {
   );
 }
 
+const WINDOWS = [
+  { key: "24h", label: "Last 24 hours" },
+  { key: "3d", label: "Last 3 days" },
+  { key: "5d", label: "Last 5 days" },
+  { key: "7d", label: "Last 7 days" },
+];
+
 export default function App() {
   const [loading, setLoading] = useState(false);
+  const [loadingMsg, setLoadingMsg] = useState("");
   const [episode, setEpisode] = useState(null);
   const [error, setError] = useState(null);
+
+  const [gmailConnected, setGmailConnected] = useState(false);
+  const [selectedWindow, setSelectedWindow] = useState("24h");
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -40,7 +50,18 @@ export default function App() {
   const voiceRef = useRef(null);
   const cancelledRef = useRef(false);
 
-  // pick the most natural English voice available
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("gmail") === "connected") {
+      setGmailConnected(true);
+      window.history.replaceState({}, "", "/");
+    }
+    if (params.get("gmail") === "error") {
+      setError("Gmail connection failed. Please try connecting again.");
+      window.history.replaceState({}, "", "/");
+    }
+  }, []);
+
   useEffect(() => {
     function loadVoices() {
       const voices = window.speechSynthesis.getVoices();
@@ -60,27 +81,58 @@ export default function App() {
     };
   }, []);
 
-  // Chrome keep-alive: long speech gets cut off without periodic resume
   useEffect(() => {
     if (!isPlaying || isPaused) return;
     const id = setInterval(() => window.speechSynthesis.resume(), 8000);
     return () => clearInterval(id);
   }, [isPlaying, isPaused]);
 
-  async function generate() {
+  async function runBrain(newsletters) {
+    setLoadingMsg("Summarizing, curating, and writing your script...");
+    const res = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newsletters }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Generation failed");
+    return data;
+  }
+
+  async function generateDemo() {
     setLoading(true);
     setError(null);
     setEpisode(null);
     stop();
     try {
-      const res = await fetch("/api/generate", {
+      const ep = await runBrain(demoNewsletters);
+      setEpisode(ep);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function generateFromGmail() {
+    setLoading(true);
+    setError(null);
+    setEpisode(null);
+    stop();
+    try {
+      setLoadingMsg("Reading your inbox...");
+      const res = await fetch("/api/gmail", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ newsletters }),
+        body: JSON.stringify({ window: selectedWindow }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Request failed");
-      setEpisode(data);
+      if (!res.ok) throw new Error(data.error || "Couldn't read Gmail");
+      if (!data.newsletters || data.newsletters.length === 0) {
+        throw new Error("No newsletters found in that window. Try a wider range.");
+      }
+      const ep = await runBrain(data.newsletters);
+      setEpisode(ep);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -112,7 +164,6 @@ export default function App() {
     const u = new SpeechSynthesisUtterance(chunksRef.current[i]);
     if (voiceRef.current) u.voice = voiceRef.current;
     u.rate = 1;
-    u.pitch = 1;
     u.onend = () => {
       if (!cancelledRef.current) speakChunk(i + 1);
     };
@@ -147,6 +198,10 @@ export default function App() {
     else pause();
   }
 
+  function connectGmail() {
+    window.location.href = "/api/auth/login";
+  }
+
   const dateLabel =
     episode?.date ||
     new Date().toLocaleDateString("en-US", {
@@ -154,14 +209,12 @@ export default function App() {
       month: "long",
       day: "numeric",
     });
-
   const minutes = episode
     ? Math.max(1, Math.round(episode.fullScript.split(/\s+/).length / 160))
     : null;
 
   return (
     <div className="min-h-screen bg-white font-body text-[#211C57]">
-      {/* HERO BAND */}
       <header className="bg-gradient-to-br from-[#312C97] to-[#3A33B0] text-white">
         <div className="max-w-3xl mx-auto px-6 pt-7 pb-24">
           <div className="flex items-center gap-2 mb-12">
@@ -172,58 +225,90 @@ export default function App() {
               Briefed
             </span>
           </div>
-
           <p className="font-body text-[#A6E9F2] uppercase tracking-[0.2em] text-xs font-semibold mb-4">
             {episode
-              ? `${dateLabel} · ${episode.story_count} stories · ~${minutes} min listen`
+              ? dateLabel + " - " + episode.story_count + " stories - ~" + minutes + " min listen"
               : dateLabel}
           </p>
-
           <h1 className="font-display font-bold text-4xl sm:text-5xl leading-[1.1] max-w-2xl">
             {episode ? episode.episode_title : "Your morning briefing, read to you."}
           </h1>
-
           {!episode && (
             <p className="mt-5 text-white/70 text-lg max-w-xl leading-relaxed">
-              {newsletters.length} newsletters from this week — summarized,
-              curated, and turned into a short listen for your commute.
+              Newsletters from your inbox, summarized, curated, and turned into a short listen for your commute.
             </p>
           )}
         </div>
       </header>
 
-      {/* BODY */}
       <main className="max-w-3xl mx-auto px-6 -mt-12 pb-24">
-        {/* GENERATE / PLAYER CARD */}
         <div className="bg-white rounded-2xl border border-[#ECEBF3] shadow-[0_12px_40px_rgba(40,35,111,0.12)] p-6 mb-12">
           {!episode ? (
             <div>
-              <button
-                onClick={generate}
-                disabled={loading}
-                className="w-full sm:w-auto px-7 py-3.5 rounded-full bg-[#312C97] text-white font-display font-semibold text-base hover:bg-[#28236F] transition disabled:opacity-60 flex items-center justify-center gap-2"
-              >
-                {loading ? (
-                  <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
-                ) : (
-                  <PlayIcon size={20} />
-                )}
-                {loading
-                  ? "Curating your briefing…"
-                  : "Generate today's briefing"}
-              </button>
-              {loading && (
-                <p className="mt-3 text-sm text-[#5B5772]">
-                  Summarizing, curating, and writing your script. About 30
-                  seconds.
-                </p>
+              {!gmailConnected ? (
+                <div className="mb-5">
+                  <button
+                    onClick={connectGmail}
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-[#D9D7E8] text-[#312C97] font-display font-semibold hover:bg-[#F4F3FB] transition"
+                  >
+                    Connect your Gmail
+                  </button>
+                  <p className="mt-2 text-sm text-[#9A97AD]">
+                    Or try it now with sample newsletters below.
+                  </p>
+                </div>
+              ) : (
+                <div className="mb-5">
+                  <p className="font-display font-semibold text-[#211C57] mb-3">
+                    Gmail connected. Pick a window:
+                  </p>
+                  <div className="flex flex-wrap gap-2 mb-4">
+                    {WINDOWS.map((w) => (
+                      <button
+                        key={w.key}
+                        onClick={() => setSelectedWindow(w.key)}
+                        className={
+                          selectedWindow === w.key
+                            ? "px-4 py-2 rounded-full text-sm font-semibold bg-[#312C97] text-white"
+                            : "px-4 py-2 rounded-full text-sm font-semibold bg-[#F4F3FB] text-[#312C97] hover:bg-[#EAE8F7]"
+                        }
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={generateFromGmail}
+                    disabled={loading}
+                    className="px-7 py-3.5 rounded-full bg-[#312C97] text-white font-display font-semibold hover:bg-[#28236F] transition disabled:opacity-60 inline-flex items-center gap-2"
+                  >
+                    {loading ? (
+                      <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                    ) : (
+                      <PlayIcon size={20} />
+                    )}
+                    {loading ? "Working..." : "Generate from my inbox"}
+                  </button>
+                </div>
               )}
-              {error && (
-                <p className="mt-3 text-sm text-[#C0392B]">
-                  Couldn't generate the briefing — {error}. Check your connection
-                  and try again.
-                </p>
-              )}
+
+              <div className="pt-4 border-t border-[#F0EFF6]">
+                <button
+                  onClick={generateDemo}
+                  disabled={loading}
+                  className="px-7 py-3.5 rounded-full bg-[#312C97] text-white font-display font-semibold hover:bg-[#28236F] transition disabled:opacity-60 inline-flex items-center gap-2"
+                >
+                  {loading ? (
+                    <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                  ) : (
+                    <PlayIcon size={20} />
+                  )}
+                  {loading ? "Working..." : "Try with sample newsletters"}
+                </button>
+              </div>
+
+              {loading && <p className="mt-3 text-sm text-[#5B5772]">{loadingMsg}</p>}
+              {error && <p className="mt-3 text-sm text-[#C0392B]">{error}</p>}
             </div>
           ) : (
             <div className="flex items-center gap-4">
@@ -236,14 +321,10 @@ export default function App() {
               </button>
               <div className="flex-1 min-w-0">
                 <p className="font-display font-semibold text-[#211C57]">
-                  {isPlaying
-                    ? isPaused
-                      ? "Paused"
-                      : "Now playing"
-                    : "Your briefing is ready"}
+                  {isPlaying ? (isPaused ? "Paused" : "Now playing") : "Your briefing is ready"}
                 </p>
                 <p className="text-sm text-[#5B5772]">
-                  {episode.story_count} stories · ~{minutes} min listen
+                  {episode.story_count} stories - ~{minutes} min listen
                 </p>
               </div>
               {isPlaying && !isPaused && <Equalizer />}
@@ -259,7 +340,6 @@ export default function App() {
           )}
         </div>
 
-        {/* STORY CARDS */}
         {episode && (
           <>
             <p className="font-body text-[#1395A6] font-semibold text-sm uppercase tracking-[0.15em] mb-5">
