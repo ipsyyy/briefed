@@ -1,1 +1,41 @@
 @import "tailwindcss";
+
+html {
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", system-ui, sans-serif;
+  background: #ffffff;
+  color: #211c57;
+}
+
+.font-display {
+  font-family: "Poppins", system-ui, sans-serif;
+}
+.font-body {
+  font-family: "Inter", system-ui, sans-serif;
+}
+
+/* "On air" equalizer — the signature, animates while the briefing plays */
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+.eq-bar {
+  transform-origin: bottom;
+  animation: eq 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-bar {
+    animation: none;
+    transform: scaleY(0.6);
+  }
+}
