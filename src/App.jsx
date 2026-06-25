@@ -12,6 +12,21 @@ const PauseIcon = ({ size = 22 }) => (
     <rect x="14" y="5" width="4" height="14" rx="1" />
   </svg>
 );
+const PrevIcon = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+    <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" />
+  </svg>
+);
+const NextIcon = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+    <path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z" />
+  </svg>
+);
+const BackIcon = ({ size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M19 12H5M12 19l-7-7 7-7" />
+  </svg>
+);
 
 function Equalizer() {
   return (
@@ -45,8 +60,10 @@ export default function App() {
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [currentStory, setCurrentStory] = useState(-1);
 
-  const chunksRef = useRef([]);
+  const segmentsRef = useRef([]);
+  const segIndexRef = useRef(0);
   const voiceRef = useRef(null);
   const cancelledRef = useRef(false);
 
@@ -140,32 +157,33 @@ export default function App() {
     }
   }
 
-  function chunkText(text) {
-    const sentences = text.match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) || [text];
-    const chunks = [];
-    let buf = "";
-    for (const s of sentences) {
-      if ((buf + s).length > 200) {
-        if (buf) chunks.push(buf.trim());
-        buf = s;
-      } else buf += s;
-    }
-    if (buf.trim()) chunks.push(buf.trim());
-    return chunks;
+  function buildSegments(ep) {
+    const segs = [];
+    if (ep.intro) segs.push({ text: ep.intro, story: -1 });
+    ep.stories.forEach((s, i) => {
+      const txt = s.script_segment || s.summary || "";
+      if (txt.trim()) segs.push({ text: txt, story: i });
+    });
+    if (ep.outro) segs.push({ text: ep.outro, story: -1 });
+    return segs;
   }
 
-  function speakChunk(i) {
+  function speakFrom(index) {
     if (cancelledRef.current) return;
-    if (i >= chunksRef.current.length) {
+    const segs = segmentsRef.current;
+    if (index >= segs.length) {
       setIsPlaying(false);
       setIsPaused(false);
+      setCurrentStory(-1);
       return;
     }
-    const u = new SpeechSynthesisUtterance(chunksRef.current[i]);
+    segIndexRef.current = index;
+    setCurrentStory(segs[index].story);
+    const u = new SpeechSynthesisUtterance(segs[index].text);
     if (voiceRef.current) u.voice = voiceRef.current;
     u.rate = 1;
     u.onend = () => {
-      if (!cancelledRef.current) speakChunk(i + 1);
+      if (!cancelledRef.current) speakFrom(index + 1);
     };
     window.speechSynthesis.speak(u);
   }
@@ -173,10 +191,10 @@ export default function App() {
   function play() {
     window.speechSynthesis.cancel();
     cancelledRef.current = false;
-    chunksRef.current = chunkText(episode.fullScript);
+    segmentsRef.current = buildSegments(episode);
     setIsPlaying(true);
     setIsPaused(false);
-    speakChunk(0);
+    speakFrom(0);
   }
   function pause() {
     window.speechSynthesis.pause();
@@ -191,6 +209,7 @@ export default function App() {
     window.speechSynthesis.cancel();
     setIsPlaying(false);
     setIsPaused(false);
+    setCurrentStory(-1);
   }
   function handlePlayPause() {
     if (!isPlaying) play();
@@ -198,8 +217,28 @@ export default function App() {
     else pause();
   }
 
+  function jump(delta) {
+    if (!isPlaying) return;
+    const segs = segmentsRef.current;
+    let i = segIndexRef.current + delta;
+    if (i < 0) i = 0;
+    if (i >= segs.length) i = segs.length - 1;
+    cancelledRef.current = true;
+    window.speechSynthesis.cancel();
+    cancelledRef.current = false;
+    setIsPaused(false);
+    speakFrom(i);
+  }
+
   function connectGmail() {
     window.location.href = "/api/auth/login";
+  }
+
+  function newBriefing() {
+    stop();
+    setEpisode(null);
+    setError(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   const dateLabel =
@@ -213,17 +252,37 @@ export default function App() {
     ? Math.max(1, Math.round(episode.fullScript.split(/\s+/).length / 160))
     : null;
 
+  const nowPlayingLabel = () => {
+    if (!isPlaying) return "Your briefing is ready";
+    if (isPaused) return "Paused";
+    if (currentStory >= 0 && episode?.stories?.[currentStory]) {
+      return "Now playing: " + episode.stories[currentStory].source;
+    }
+    return "Now playing";
+  };
+
   return (
-    <div className="min-h-screen bg-white font-body text-[#211C57]">
+    <div className="min-h-screen bg-white font-body text-[#211C57] flex flex-col">
       <header className="bg-gradient-to-br from-[#312C97] to-[#3A33B0] text-white">
         <div className="max-w-3xl mx-auto px-6 pt-7 pb-24">
-          <div className="flex items-center gap-2 mb-12">
-            <span className="text-[#2BC4D4]">
-              <PlayIcon size={18} />
-            </span>
-            <span className="font-display font-bold text-xl tracking-tight">
-              Briefed
-            </span>
+          <div className="flex items-center justify-between mb-12">
+            <div className="flex items-center gap-2">
+              <span className="text-[#2BC4D4]">
+                <PlayIcon size={18} />
+              </span>
+              <span className="font-display font-bold text-xl tracking-tight">
+                Briefed
+              </span>
+            </div>
+            {episode && (
+              <button
+                onClick={newBriefing}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#312C97] text-sm font-display font-semibold shadow-sm hover:bg-[#F4F3FB] transition"
+              >
+                <BackIcon />
+                New briefing
+              </button>
+            )}
           </div>
           <p className="font-body text-[#A6E9F2] uppercase tracking-[0.2em] text-xs font-semibold mb-4">
             {episode
@@ -241,7 +300,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-6 -mt-12 pb-24">
+      <main className="max-w-3xl mx-auto px-6 -mt-12 pb-24 w-full flex-1">
         <div className="bg-white rounded-2xl border border-[#ECEBF3] shadow-[0_12px_40px_rgba(40,35,111,0.12)] p-6 mb-12">
           {!episode ? (
             <div>
@@ -311,7 +370,15 @@ export default function App() {
               {error && <p className="mt-3 text-sm text-[#C0392B]">{error}</p>}
             </div>
           ) : (
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => jump(-1)}
+                disabled={!isPlaying}
+                className="w-10 h-10 shrink-0 rounded-full text-[#312C97] flex items-center justify-center hover:bg-[#F4F3FB] transition disabled:opacity-30"
+                aria-label="Previous story"
+              >
+                <PrevIcon />
+              </button>
               <button
                 onClick={handlePlayPause}
                 className="w-14 h-14 shrink-0 rounded-full bg-[#312C97] text-white flex items-center justify-center hover:bg-[#28236F] transition"
@@ -319,9 +386,17 @@ export default function App() {
               >
                 {isPlaying && !isPaused ? <PauseIcon /> : <PlayIcon />}
               </button>
-              <div className="flex-1 min-w-0">
-                <p className="font-display font-semibold text-[#211C57]">
-                  {isPlaying ? (isPaused ? "Paused" : "Now playing") : "Your briefing is ready"}
+              <button
+                onClick={() => jump(1)}
+                disabled={!isPlaying}
+                className="w-10 h-10 shrink-0 rounded-full text-[#312C97] flex items-center justify-center hover:bg-[#F4F3FB] transition disabled:opacity-30"
+                aria-label="Next story"
+              >
+                <NextIcon />
+              </button>
+              <div className="flex-1 min-w-0 ml-1">
+                <p className="font-display font-semibold text-[#211C57] truncate">
+                  {nowPlayingLabel()}
                 </p>
                 <p className="text-sm text-[#5B5772]">
                   {episode.story_count} stories - ~{minutes} min listen
@@ -345,17 +420,26 @@ export default function App() {
             <p className="font-body text-[#1395A6] font-semibold text-sm uppercase tracking-[0.15em] mb-5">
               In this briefing
             </p>
-            {episode.stories.map((story) => (
+            {episode.stories.map((story, i) => (
               <article
                 key={story.id}
-                className="bg-white rounded-2xl border border-[#ECEBF3] shadow-[0_2px_14px_rgba(40,35,111,0.05)] p-6 mb-4"
+                className={
+                  currentStory === i
+                    ? "bg-white rounded-2xl border-2 border-[#2BC4D4] shadow-[0_4px_20px_rgba(43,196,212,0.25)] p-6 mb-4 transition"
+                    : "bg-white rounded-2xl border border-[#ECEBF3] shadow-[0_2px_14px_rgba(40,35,111,0.05)] p-6 mb-4 transition"
+                }
               >
                 <div className="flex items-center gap-2 mb-3">
                   <span className="px-2.5 py-1 rounded-full bg-[#EEEDF8] text-[#312C97] text-xs font-semibold tracking-wide">
                     {story.category}
                   </span>
                   <span className="text-xs text-[#9A97AD]">{story.source}</span>
-                  {story.lead && (
+                  {currentStory === i && (
+                    <span className="ml-auto text-xs text-[#1395A6] font-semibold uppercase tracking-wide">
+                      Now playing
+                    </span>
+                  )}
+                  {currentStory !== i && story.lead && (
                     <span className="ml-auto text-xs text-[#1395A6] font-semibold uppercase tracking-wide">
                       Lead story
                     </span>
@@ -372,6 +456,12 @@ export default function App() {
           </>
         )}
       </main>
+
+      <footer className="border-t border-[#ECEBF3] py-6">
+        <p className="text-center text-sm text-[#9A97AD]">
+          © 2026 Ipsita Choudhury. All rights reserved.
+        </p>
+      </footer>
     </div>
   );
 }
