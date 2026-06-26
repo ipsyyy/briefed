@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { newsletters as demoNewsletters } from "./data/newsletters";
+import { fallbackEpisode } from "./data/fallbackEpisode";
 
 const PlayIcon = ({ size = 22 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
@@ -125,7 +126,8 @@ export default function App() {
       const ep = await runBrain(demoNewsletters);
       setEpisode(ep);
     } catch (err) {
-      setError(err.message);
+      // Live call failed — silently use the fallback episode
+      setEpisode(fallbackEpisode);
     } finally {
       setLoading(false);
     }
